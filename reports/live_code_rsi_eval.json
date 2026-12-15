@@ -1,0 +1,51 @@
+{
+  "schema": "live-code-rsi-eval-v1",
+  "total_tasks": 4,
+  "rounds_executed": 3,
+  "pre_pass_rate": 0.25,
+  "post_pass_rate": 1.0,
+  "anchor_forgetting": 0,
+  "active_rules": [
+    "rule-1-unit_conversion_error",
+    "rule-2-output_schema_violation",
+    "rule-3-missing_deliverable_artifact"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "rule": "rule-1-unit_conversion_error",
+      "trigger_category": "unit_conversion_error",
+      "gate": {
+        "candidate_rule": "rule-1-unit_conversion_error",
+        "baseline_passed": 1,
+        "trial_passed": 2,
+        "total": 4,
+        "accepted": true
+      }
+    },
+    {
+      "round": 2,
+      "rule": "rule-2-output_schema_violation",
+      "trigger_category": "output_schema_violation",
+      "gate": {
+        "candidate_rule": "rule-2-output_schema_violation",
+        "baseline_passed": 2,
+        "trial_passed": 3,
+        "total": 4,
+        "accepted": true
+      }
+    },
+    {
+      "round": 3,
+      "rule": "rule-3-missing_deliverable_artifact",
+      "trigger_category": "missing_deliverable_artifact",
+      "gate": {
+        "candidate_rule": "rule-3-missing_deliverable_artifact",
+        "baseline_passed": 3,
+        "trial_passed": 4,
+        "total": 4,
+        "accepted": true
+      }
+    }
+  ]
+}
