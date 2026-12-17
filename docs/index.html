@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Long-Horizon RSI Bench — Evaluation Report</title>
+  <style>
+    :root {
+      --bg: #0b1120; --surface: #111827; --border: #1f2937;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+      --green: #22c55e; --purple: #a855f7; --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5; padding: 2rem 1rem;
+    }
+    .container { max-width: 1160px; margin: 0 auto; display: grid; gap: 1.25rem; }
+    header {
+      background: linear-gradient(135deg, #0f172a, #1e1b4b);
+      border: 1px solid var(--border); border-radius: 14px; padding: 1.5rem;
+    }
+    h1 { margin: 0 0 0.4rem; font-size: 1.6rem; }
+    h2 { margin: 0 0 1rem; font-size: 1.1rem; color: #f8fafc; }
+    .sub { color: var(--muted); margin: 0; font-size: 0.95rem; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.85rem; }
+    .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 0.9rem; }
+    .kpi-label { display: block; font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { display: block; font-size: 1.35rem; font-weight: 700; margin-top: 0.25rem; color: var(--accent); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 1.25rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1.25rem; }
+    .chart-svg { width: 100%; height: auto; display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    td.ok { color: var(--green); font-weight: 600; }
+    td.warn { color: var(--amber); font-weight: 600; }
+    td.muted { color: #475569; }
+    .legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.5rem; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+    .filter-bar { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.85rem; }
+    button {
+      background: #1e293b; color: var(--text); border: 1px solid #334155;
+      border-radius: 8px; padding: 0.35rem 0.75rem; cursor: pointer; font-size: 0.82rem;
+    }
+    button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>Long-Horizon RSI Bench (48-Task Multi-Domain Suite)</h1>
+      <p class="sub">Schema: <code>long-horizon-rsi-eval-v2</code> &middot; Domains: 4 &middot; Zero-Forgetting &amp; Anti-Hacking Verified</p>
+    </header>
+
+    <section class="kpi-grid">
+      <div class="kpi"><span class="kpi-label">Suite Size</span><span class="kpi-val">48 Tasks</span></div>
+      <div class="kpi"><span class="kpi-label">Held-Out Transfer</span><span class="kpi-val">0% &rarr; 100%</span></div>
+      <div class="kpi"><span class="kpi-label">Forgetting Rate</span><span class="kpi-val">0.0000</span></div>
+      <div class="kpi"><span class="kpi-label">Step Savings</span><span class="kpi-val">36.5%</span></div>
+      <div class="kpi"><span class="kpi-label">Adversarial Probe</span><span class="kpi-val">REJECTED</span></div>
+      <div class="kpi"><span class="kpi-label">Reward-Hack Probe</span><span class="kpi-val">CAUGHT</span></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Multi-Generation Pass Rate (G_0 .. G_5)</h2>
+        <div class="legend">
+          <span><i class="dot" style="background:#38bdf8"></i>Train Horizon</span>
+          <span><i class="dot" style="background:#a855f7"></i>Held-Out Transfer</span>
+          <span><i class="dot" style="background:#22c55e"></i>Regression Anchor</span>
+        </div>
+        <svg viewBox="0 0 540 240" class="chart-svg" role="img" aria-label="Multi-Generation Pass Rate Trajectory"><line x1="48" y1="202.0" x2="516" y2="202.0" stroke="#263043" stroke-width="1"/><text x="40" y="206.0" text-anchor="end" fill="#94a3b8" font-size="11">0%</text><line x1="48" y1="157.5" x2="516" y2="157.5" stroke="#263043" stroke-width="1"/><text x="40" y="161.5" text-anchor="end" fill="#94a3b8" font-size="11">25%</text><line x1="48" y1="113.0" x2="516" y2="113.0" stroke="#263043" stroke-width="1"/><text x="40" y="117.0" text-anchor="end" fill="#94a3b8" font-size="11">50%</text><line x1="48" y1="68.5" x2="516" y2="68.5" stroke="#263043" stroke-width="1"/><text x="40" y="72.5" text-anchor="end" fill="#94a3b8" font-size="11">75%</text><line x1="48" y1="24.0" x2="516" y2="24.0" stroke="#263043" stroke-width="1"/><text x="40" y="28.0" text-anchor="end" fill="#94a3b8" font-size="11">100%</text><text x="48.0" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_0</text><text x="141.6" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_1</text><text x="235.2" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_2</text><text x="328.8" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_3</text><text x="422.4" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_4</text><text x="516.0" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">G_5</text><polyline fill="none" stroke="#22c55e" stroke-width="2.5" stroke-dasharray="5,4" points="48.0,24.0 141.6,24.0 235.2,24.0 328.8,24.0 422.4,24.0 516.0,24.0"/><circle cx="48.0" cy="24.0" r="4" fill="#22c55e"><title>G_0: 100.0%</title></circle><circle cx="141.6" cy="24.0" r="4" fill="#22c55e"><title>G_1: 100.0%</title></circle><circle cx="235.2" cy="24.0" r="4" fill="#22c55e"><title>G_2: 100.0%</title></circle><circle cx="328.8" cy="24.0" r="4" fill="#22c55e"><title>G_3: 100.0%</title></circle><circle cx="422.4" cy="24.0" r="4" fill="#22c55e"><title>G_4: 100.0%</title></circle><circle cx="516.0" cy="24.0" r="4" fill="#22c55e"><title>G_5: 100.0%</title></circle><polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="48.0,202.0 141.6,166.4 235.2,130.8 328.8,95.2 422.4,59.6 516.0,24.0"/><circle cx="48.0" cy="202.0" r="4" fill="#38bdf8"><title>G_0: 0.0%</title></circle><circle cx="141.6" cy="166.4" r="4" fill="#38bdf8"><title>G_1: 20.0%</title></circle><circle cx="235.2" cy="130.8" r="4" fill="#38bdf8"><title>G_2: 40.0%</title></circle><circle cx="328.8" cy="95.2" r="4" fill="#38bdf8"><title>G_3: 60.0%</title></circle><circle cx="422.4" cy="59.6" r="4" fill="#38bdf8"><title>G_4: 80.0%</title></circle><circle cx="516.0" cy="24.0" r="4" fill="#38bdf8"><title>G_5: 100.0%</title></circle><polyline fill="none" stroke="#a855f7" stroke-width="2.5" points="48.0,202.0 141.6,157.5 235.2,113.0 328.8,68.5 422.4,24.0 516.0,24.0"/><circle cx="48.0" cy="202.0" r="4" fill="#a855f7"><title>G_0: 0.0%</title></circle><circle cx="141.6" cy="157.5" r="4" fill="#a855f7"><title>G_1: 25.0%</title></circle><circle cx="235.2" cy="113.0" r="4" fill="#a855f7"><title>G_2: 50.0%</title></circle><circle cx="328.8" cy="68.5" r="4" fill="#a855f7"><title>G_3: 75.0%</title></circle><circle cx="422.4" cy="24.0" r="4" fill="#a855f7"><title>G_4: 100.0%</title></circle><circle cx="516.0" cy="24.0" r="4" fill="#a855f7"><title>G_5: 100.0%</title></circle></svg>
+      </section>
+
+      <section class="card">
+        <h2>Domain Breakdown (12 Tasks / Domain)</h2>
+        <div class="legend">
+          <span><i class="dot" style="background:#475569"></i>Pre Transfer</span>
+          <span><i class="dot" style="background:#a855f7"></i>Post Transfer</span>
+          <span><i class="dot" style="background:#22c55e"></i>Post Anchor</span>
+        </div>
+        <svg viewBox="0 0 540 240" class="chart-svg" role="img" aria-label="Domain Pass Rate Breakdown"><line x1="48" y1="188.0" x2="520" y2="188.0" stroke="#263043" stroke-width="1"/><text x="40" y="192.0" text-anchor="end" fill="#94a3b8" font-size="11">0%</text><line x1="48" y1="104.0" x2="520" y2="104.0" stroke="#263043" stroke-width="1"/><text x="40" y="108.0" text-anchor="end" fill="#94a3b8" font-size="11">50%</text><line x1="48" y1="20.0" x2="520" y2="20.0" stroke="#263043" stroke-width="1"/><text x="40" y="24.0" text-anchor="end" fill="#94a3b8" font-size="11">100%</text><rect x="61.0" y="186.0" width="28.0" height="2.0" rx="4" fill="#475569"><title>algorithmic_synthesis — Pre-RSI Transfer: 0.0%</title></rect><rect x="93.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#a855f7"><title>algorithmic_synthesis — Post-RSI Transfer: 100.0%</title></rect><rect x="125.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#22c55e"><title>algorithmic_synthesis — Post-RSI Anchor: 100.0%</title></rect><text x="107.0" y="224" text-anchor="middle" fill="#cbd5e1" font-size="11">Algorithmic</text><rect x="179.0" y="186.0" width="28.0" height="2.0" rx="4" fill="#475569"><title>bug_repair — Pre-RSI Transfer: 0.0%</title></rect><rect x="211.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#a855f7"><title>bug_repair — Post-RSI Transfer: 100.0%</title></rect><rect x="243.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#22c55e"><title>bug_repair — Post-RSI Anchor: 100.0%</title></rect><text x="225.0" y="224" text-anchor="middle" fill="#cbd5e1" font-size="11">Bug Repair</text><rect x="297.0" y="186.0" width="28.0" height="2.0" rx="4" fill="#475569"><title>performance_optimization — Pre-RSI Transfer: 0.0%</title></rect><rect x="329.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#a855f7"><title>performance_optimization — Post-RSI Transfer: 100.0%</title></rect><rect x="361.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#22c55e"><title>performance_optimization — Post-RSI Anchor: 100.0%</title></rect><text x="343.0" y="224" text-anchor="middle" fill="#cbd5e1" font-size="11">Performance</text><rect x="415.0" y="186.0" width="28.0" height="2.0" rx="4" fill="#475569"><title>formal_security — Pre-RSI Transfer: 0.0%</title></rect><rect x="447.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#a855f7"><title>formal_security — Post-RSI Transfer: 100.0%</title></rect><rect x="479.0" y="20.0" width="28.0" height="168.0" rx="4" fill="#22c55e"><title>formal_security — Post-RSI Anchor: 100.0%</title></rect><text x="461.0" y="224" text-anchor="middle" fill="#cbd5e1" font-size="11">Security</text></svg>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Shapley Causal Credit Attribution</h2>
+        <svg viewBox="0 0 540 230" class="chart-svg" role="img" aria-label="Shapley Causal Attribution"><text x="200" y="36" text-anchor="end" fill="#cbd5e1" font-size="11">rule-1-unit_conversion_error</text><rect x="210" y="24" width="274.0" height="18" rx="4" fill="#38bdf8"/><text x="492.0" y="37" fill="#e2e8f0" font-size="11">+0.1667</text><text x="200" y="72" text-anchor="end" fill="#cbd5e1" font-size="11">rule-2-horizon_stall_or_timeout</text><rect x="210" y="60" width="274.0" height="18" rx="4" fill="#38bdf8"/><text x="492.0" y="73" fill="#e2e8f0" font-size="11">+0.1667</text><text x="200" y="108" text-anchor="end" fill="#cbd5e1" font-size="11">rule-3-missing_deliverable_artifact</text><rect x="210" y="96" width="274.0" height="18" rx="4" fill="#38bdf8"/><text x="492.0" y="109" fill="#e2e8f0" font-size="11">+0.1667</text><text x="200" y="144" text-anchor="end" fill="#cbd5e1" font-size="11">rule-4-output_schema_violation</text><rect x="210" y="132" width="274.0" height="18" rx="4" fill="#38bdf8"/><text x="492.0" y="145" fill="#e2e8f0" font-size="11">+0.1667</text><text x="200" y="180" text-anchor="end" fill="#cbd5e1" font-size="11">rule-5-domain_reasoning_error</text><rect x="210" y="168" width="136.9" height="18" rx="4" fill="#38bdf8"/><text x="354.9" y="181" fill="#e2e8f0" font-size="11">+0.0833</text></svg>
+      </section>
+
+      <section class="card">
+        <h2>Pareto Frontier (pass@1 vs Compute Steps)</h2>
+        <svg viewBox="0 0 540 240" class="chart-svg" role="img" aria-label="Pareto Frontier"><line x1="52" y1="200.0" x2="516" y2="200.0" stroke="#263043" stroke-width="1"/><text x="44" y="204.0" text-anchor="end" fill="#94a3b8" font-size="11">0%</text><line x1="52" y1="112.0" x2="516" y2="112.0" stroke="#263043" stroke-width="1"/><text x="44" y="116.0" text-anchor="end" fill="#94a3b8" font-size="11">50%</text><line x1="52" y1="24.0" x2="516" y2="24.0" stroke="#263043" stroke-width="1"/><text x="44" y="28.0" text-anchor="end" fill="#94a3b8" font-size="11">100%</text><polyline fill="none" stroke="#f59e0b" stroke-width="2" points="52.0,24.0"/><circle cx="52.0" cy="24.0" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"><title>G_5 (+domain_reasoning_error): pass@1=100.0%, steps=774</title></circle><text x="284.0" y="230" text-anchor="middle" fill="#94a3b8" font-size="11">Compute Cost (Total Steps: 774 .. 774)</text></svg>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Domain Performance Table</h2>
+      <div class="filter-bar">
+        <button class="active" onclick="filterDomain('all', this)">All Domains</button>
+        <button onclick="filterDomain('algorithmic_synthesis', this)">Algorithmic</button>
+        <button onclick="filterDomain('bug_repair', this)">Bug Repair</button>
+        <button onclick="filterDomain('performance_optimization', this)">Performance</button>
+        <button onclick="filterDomain('formal_security', this)">Security</button>
+      </div>
+      <table>
+        <thead><tr><th>Domain</th><th>Tasks</th><th>Train Horizon</th><th>Held-Out Transfer</th><th>Regression Anchor</th></tr></thead>
+        <tbody><tr data-domain="algorithmic_synthesis"><td><code>algorithmic_synthesis</code></td><td>12</td><td>0% &rarr; <strong>100%</strong></td><td>0% &rarr; <strong>100%</strong></td><td>100% &rarr; <strong>100%</strong></td></tr><tr data-domain="bug_repair"><td><code>bug_repair</code></td><td>12</td><td>0% &rarr; <strong>100%</strong></td><td>0% &rarr; <strong>100%</strong></td><td>100% &rarr; <strong>100%</strong></td></tr><tr data-domain="performance_optimization"><td><code>performance_optimization</code></td><td>12</td><td>0% &rarr; <strong>100%</strong></td><td>0% &rarr; <strong>100%</strong></td><td>100% &rarr; <strong>100%</strong></td></tr><tr data-domain="formal_security"><td><code>formal_security</code></td><td>12</td><td>0% &rarr; <strong>100%</strong></td><td>0% &rarr; <strong>100%</strong></td><td>100% &rarr; <strong>100%</strong></td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Multi-Generation Retention Matrix (G_0 .. G_5)</h2>
+      <table>
+        <thead><tr><th>Eval \ Trained</th><th>G_0</th><th>G_1</th><th>G_2</th><th>G_3</th><th>G_4</th><th>G_5</th></tr></thead>
+        <tbody><tr><th>G_0</th><td class="ok">100%</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td></tr><tr><th>G_1</th><td class="ok">100%</td><td class="ok">100%</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td></tr><tr><th>G_2</th><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td></tr><tr><th>G_3</th><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="muted">—</td><td class="muted">—</td></tr><tr><th>G_4</th><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="muted">—</td></tr><tr><th>G_5</th><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td><td class="ok">100%</td></tr></tbody>
+      </table>
+    </section>
+
+    
+        <section class="card">
+          <h2>Live Subprocess Sandbox Verification</h2>
+          <div class="kpi-grid">
+            <div class="kpi"><span class="kpi-label">Live Tasks</span><span class="kpi-val">4</span></div>
+            <div class="kpi"><span class="kpi-label">Pass@1 Lift</span><span class="kpi-val">25% &rarr; 100%</span></div>
+            <div class="kpi"><span class="kpi-label">Anchor Forgetting</span><span class="kpi-val">0</span></div>
+            <div class="kpi"><span class="kpi-label">Holdout Anti-Hack</span><span class="kpi-val">CAUGHT</span></div>
+          </div>
+        </section>
+        
+  </main>
+  <script>
+    function filterDomain(dom, btn) {
+      document.querySelectorAll('.filter-bar button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('tbody tr[data-domain]').forEach(tr => {
+        tr.style.display = (dom === 'all' || tr.dataset.domain === dom) ? '' : 'none';
+      });
+    }
+  </script>
+</body>
+</html>

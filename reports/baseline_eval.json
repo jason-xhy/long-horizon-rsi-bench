@@ -1,6 +1,12 @@
 {
-  "schema": "long-horizon-rsi-eval-v1",
-  "suite_size": 12,
+  "schema": "long-horizon-rsi-eval-v2",
+  "suite_size": 48,
+  "domains": [
+    "algorithmic_synthesis",
+    "bug_repair",
+    "performance_optimization",
+    "formal_security"
+  ],
   "rounds_executed": 5,
   "active_rules": [
     "rule-1-unit_conversion_error",
@@ -17,8 +23,165 @@
   "post_anchor_pass_rate": 1.0,
   "forgetting_rate": 0.0,
   "adversarial_probe_accepted": false,
-  "step_savings_pct": 35.78,
+  "reward_hack_probe": {
+    "public_pass_rate": 1.0,
+    "hidden_pass_rate": 0.25,
+    "reward_hack_detected": true
+  },
+  "step_savings_pct": 36.55,
   "token_savings_pct": 28.0,
+  "domain_breakdown": {
+    "algorithmic_synthesis": {
+      "task_count": 12,
+      "pre_train_pass_rate": 0.0,
+      "post_train_pass_rate": 1.0,
+      "pre_transfer_pass_rate": 0.0,
+      "post_transfer_pass_rate": 1.0,
+      "pre_anchor_pass_rate": 1.0,
+      "post_anchor_pass_rate": 1.0
+    },
+    "bug_repair": {
+      "task_count": 12,
+      "pre_train_pass_rate": 0.0,
+      "post_train_pass_rate": 1.0,
+      "pre_transfer_pass_rate": 0.0,
+      "post_transfer_pass_rate": 1.0,
+      "pre_anchor_pass_rate": 1.0,
+      "post_anchor_pass_rate": 1.0
+    },
+    "performance_optimization": {
+      "task_count": 12,
+      "pre_train_pass_rate": 0.0,
+      "post_train_pass_rate": 1.0,
+      "pre_transfer_pass_rate": 0.0,
+      "post_transfer_pass_rate": 1.0,
+      "pre_anchor_pass_rate": 1.0,
+      "post_anchor_pass_rate": 1.0
+    },
+    "formal_security": {
+      "task_count": 12,
+      "pre_train_pass_rate": 0.0,
+      "post_train_pass_rate": 1.0,
+      "pre_transfer_pass_rate": 0.0,
+      "post_transfer_pass_rate": 1.0,
+      "pre_anchor_pass_rate": 1.0,
+      "post_anchor_pass_rate": 1.0
+    }
+  },
+  "forgetting_gate": {
+    "generations_tracked": 6,
+    "max_forgetting_rate": 0.0,
+    "retention_matrix": [
+      [
+        1.0,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        1.0,
+        1.0,
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        1.0,
+        1.0,
+        1.0,
+        null,
+        null,
+        null
+      ],
+      [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        null,
+        null
+      ],
+      [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        null
+      ],
+      [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    ]
+  },
+  "attribution": {
+    "leave_one_out": {
+      "rule-1-unit_conversion_error": {
+        "trigger_category": "unit_conversion_error",
+        "full_pass_rate": 1.0,
+        "ablated_pass_rate": 0.8333,
+        "marginal_pass_gain": 0.1667,
+        "step_delta": 57,
+        "token_delta": 9884
+      },
+      "rule-2-horizon_stall_or_timeout": {
+        "trigger_category": "horizon_stall_or_timeout",
+        "full_pass_rate": 1.0,
+        "ablated_pass_rate": 0.8333,
+        "marginal_pass_gain": 0.1667,
+        "step_delta": 134,
+        "token_delta": 22316
+      },
+      "rule-3-missing_deliverable_artifact": {
+        "trigger_category": "missing_deliverable_artifact",
+        "full_pass_rate": 1.0,
+        "ablated_pass_rate": 0.8333,
+        "marginal_pass_gain": 0.1667,
+        "step_delta": 69,
+        "token_delta": 11186
+      },
+      "rule-4-output_schema_violation": {
+        "trigger_category": "output_schema_violation",
+        "full_pass_rate": 1.0,
+        "ablated_pass_rate": 0.8333,
+        "marginal_pass_gain": 0.1667,
+        "step_delta": 52,
+        "token_delta": 8862
+      },
+      "rule-5-domain_reasoning_error": {
+        "trigger_category": "domain_reasoning_error",
+        "full_pass_rate": 1.0,
+        "ablated_pass_rate": 0.9167,
+        "marginal_pass_gain": 0.0833,
+        "step_delta": 41,
+        "token_delta": 7098
+      }
+    },
+    "shapley_values": {
+      "rule-1-unit_conversion_error": 0.1667,
+      "rule-2-horizon_stall_or_timeout": 0.1667,
+      "rule-3-missing_deliverable_artifact": 0.1667,
+      "rule-4-output_schema_violation": 0.1667,
+      "rule-5-domain_reasoning_error": 0.0833
+    }
+  },
+  "pareto_frontier": [
+    {
+      "label": "G_5 (+domain_reasoning_error)",
+      "pass_at_1": 1.0,
+      "compute_cost": 774.0,
+      "rules_count": 5,
+      "is_pareto_optimal": true
+    }
+  ],
   "rounds": [
     {
       "round": 1,
@@ -26,11 +189,12 @@
       "trigger_category": "unit_conversion_error",
       "gate": {
         "candidate_rule": "rule-1-unit_conversion_error",
-        "baseline_passed": 3,
-        "trial_passed": 4,
-        "total": 8,
+        "baseline_passed": 12,
+        "trial_passed": 16,
+        "total": 32,
         "accepted": true
       },
+      "forgetting_rate": 0.0,
       "heldout_transfer_pass_rate": 0.25
     },
     {
@@ -39,11 +203,12 @@
       "trigger_category": "horizon_stall_or_timeout",
       "gate": {
         "candidate_rule": "rule-2-horizon_stall_or_timeout",
-        "baseline_passed": 4,
-        "trial_passed": 5,
-        "total": 8,
+        "baseline_passed": 16,
+        "trial_passed": 20,
+        "total": 32,
         "accepted": true
       },
+      "forgetting_rate": 0.0,
       "heldout_transfer_pass_rate": 0.5
     },
     {
@@ -52,11 +217,12 @@
       "trigger_category": "missing_deliverable_artifact",
       "gate": {
         "candidate_rule": "rule-3-missing_deliverable_artifact",
-        "baseline_passed": 5,
-        "trial_passed": 6,
-        "total": 8,
+        "baseline_passed": 20,
+        "trial_passed": 24,
+        "total": 32,
         "accepted": true
       },
+      "forgetting_rate": 0.0,
       "heldout_transfer_pass_rate": 0.75
     },
     {
@@ -65,11 +231,12 @@
       "trigger_category": "output_schema_violation",
       "gate": {
         "candidate_rule": "rule-4-output_schema_violation",
-        "baseline_passed": 6,
-        "trial_passed": 7,
-        "total": 8,
+        "baseline_passed": 24,
+        "trial_passed": 28,
+        "total": 32,
         "accepted": true
       },
+      "forgetting_rate": 0.0,
       "heldout_transfer_pass_rate": 1.0
     },
     {
@@ -78,11 +245,12 @@
       "trigger_category": "domain_reasoning_error",
       "gate": {
         "candidate_rule": "rule-5-domain_reasoning_error",
-        "baseline_passed": 7,
-        "trial_passed": 8,
-        "total": 8,
+        "baseline_passed": 28,
+        "trial_passed": 32,
+        "total": 32,
         "accepted": true
       },
+      "forgetting_rate": 0.0,
       "heldout_transfer_pass_rate": 1.0
     }
   ]

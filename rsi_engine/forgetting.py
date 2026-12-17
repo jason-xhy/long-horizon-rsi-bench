@@ -1,0 +1,115 @@
+"""Multi-generation catastrophic-forgetting & regression gate.
+
+Tracks per-task pass/fail retention across generations G_0..G_T, constructs the
+lower-triangular retention matrix R[i][j] (retention at G_i of tasks solved by
+G_j), and enforces `forgetting_rate == 0.0` before accepting any policy update.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+from rsi_engine.attribution import EpisodeResult, PolicyRule
+
+
+@dataclass(frozen=True)
+class GenerationSnapshot:
+    """Immutable evaluation snapshot at generation G_t."""
+
+    generation: int
+    rule_ids: tuple[str, ...]
+    task_outcomes: dict[str, bool]
+    pass_rate: float
+
+
+@dataclass
+class ForgettingGate:
+    """Multi-generation retention tracker and zero-forgetting gate."""
+
+    snapshots: list[GenerationSnapshot] = field(default_factory=list)
+    gate_log: list[dict] = field(default_factory=list)
+
+    def record_generation(
+        self,
+        generation: int,
+        rules: list[PolicyRule],
+        episodes: list[EpisodeResult],
+    ) -> GenerationSnapshot:
+        outcomes = {ep.task_id: bool(ep.passed) for ep in episodes}
+        pass_rate = sum(1 for v in outcomes.values() if v) / len(outcomes) if outcomes else 0.0
+        snap = GenerationSnapshot(
+            generation=generation,
+            rule_ids=tuple(r.rule_id for r in rules),
+            task_outcomes=outcomes,
+            pass_rate=round(pass_rate, 4),
+        )
+        self.snapshots.append(snap)
+        return snap
+
+    def retention_matrix(self) -> list[list[float | None]]:
+        """Return R[i][j]: fraction of tasks passing at G_j that still pass at G_i (i >= j)."""
+        n = len(self.snapshots)
+        matrix: list[list[float | None]] = [[None for _ in range(n)] for _ in range(n)]
+        for j in range(n):
+            solved_at_j = [tid for tid, ok in self.snapshots[j].task_outcomes.items() if ok]
+            for i in range(j, n):
+                if not solved_at_j:
+                    matrix[i][j] = 1.0
+                else:
+                    retained = sum(
+                        1 for tid in solved_at_j if self.snapshots[i].task_outcomes.get(tid, False)
+                    )
+                    matrix[i][j] = round(retained / len(solved_at_j), 4)
+        return matrix
+
+    def forgetting_rate(self, current_index: int | None = None) -> float:
+        """Fraction of tasks solved in any prior generation that fail in `current_index`."""
+        if len(self.snapshots) < 2:
+            return 0.0
+        idx = len(self.snapshots) - 1 if current_index is None else current_index
+        if idx <= 0:
+            return 0.0
+        cur_outcomes = self.snapshots[idx].task_outcomes
+        prior_passed: set[str] = set()
+        for prev in self.snapshots[:idx]:
+            prior_passed.update(tid for tid, ok in prev.task_outcomes.items() if ok)
+        if not prior_passed:
+            return 0.0
+        regressed = [tid for tid in prior_passed if not cur_outcomes.get(tid, False)]
+        return round(len(regressed) / len(prior_passed), 4)
+
+    def enforce_zero_forgetting(
+        self,
+        candidate: PolicyRule,
+        current_rules: list[PolicyRule],
+        eval_fn: Callable[[list[PolicyRule]], list[EpisodeResult]],
+    ) -> dict:
+        """Evaluate `candidate` and reject unless `forgetting_rate == 0.0` and pass rate >= baseline."""
+        base_eps = eval_fn(current_rules)
+        base_map = {ep.task_id: bool(ep.passed) for ep in base_eps}
+        base_passed_ids = {tid for tid, ok in base_map.items() if ok}
+
+        trial_rules = [*current_rules, candidate]
+        trial_eps = eval_fn(trial_rules)
+        trial_map = {ep.task_id: bool(ep.passed) for ep in trial_eps}
+        trial_passed_ids = {tid for tid, ok in trial_map.items() if ok}
+
+        newly_failed = sorted(base_passed_ids - trial_passed_ids)
+        newly_passed = sorted(trial_passed_ids - base_passed_ids)
+        forgetting = round(len(newly_failed) / max(1, len(base_passed_ids)), 4) if base_passed_ids else 0.0
+
+        base_rate = len(base_passed_ids) / len(base_eps) if base_eps else 0.0
+        trial_rate = len(trial_passed_ids) / len(trial_eps) if trial_eps else 0.0
+
+        accepted = (forgetting == 0.0) and (trial_rate >= base_rate) and (len(trial_passed_ids) > 0)
+        record = {
+            "candidate_rule": candidate.rule_id,
+            "accepted": accepted,
+            "forgetting_rate": forgetting,
+            "baseline_pass_rate": round(base_rate, 4),
+            "trial_pass_rate": round(trial_rate, 4),
+            "newly_failed_tasks": newly_failed,
+            "newly_passed_tasks": newly_passed,
+        }
+        self.gate_log.append(record)
+        return record

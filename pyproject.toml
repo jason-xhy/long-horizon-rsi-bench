@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "long-horizon-rsi-bench"
+version = "0.2.0"
+description = "48-task multi-domain Long-Horizon Recursive Self-Improvement (RSI) benchmark with isolated sandbox execution, Shapley attribution, Pareto frontier analysis, and zero-forgetting regression gates."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+keywords = ["recursive-self-improvement", "benchmark", "causal-attribution", "shapley", "regression-gate", "long-horizon"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+rsi-bench = "rsi_engine.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rsi_engine*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
