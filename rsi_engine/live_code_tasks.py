@@ -180,8 +180,8 @@ def run_live_code_rsi_benchmark(out_path: pathlib.Path | None = None, *, seed: i
     pre_anchor = sum(1 for t, e in zip(LIVE_TASKS, pre_eps) if t.split == "anchor" and e.passed)
 
     rounds: list[dict] = []
+    cur_eps = pre_eps
     for rnd in range(1, 5):
-        cur_eps = [_execute_task(t, gov.active_rules, seed=seed) for t in LIVE_TASKS]
         failed = [e for e in cur_eps if not e.passed]
         cand = gov.distill_candidate_rule(failed)
         if cand is None:
@@ -189,7 +189,10 @@ def run_live_code_rsi_benchmark(out_path: pathlib.Path | None = None, *, seed: i
         gate = gov.evaluate_with_gate(
             cand,
             lambda rules: [_execute_task(t, rules, seed=seed) for t in LIVE_TASKS],
+            parent_episodes=cur_eps,
         )
+        if gate["accepted"]:
+            cur_eps = [_execute_task(t, gov.active_rules, seed=seed) for t in LIVE_TASKS]
         rounds.append({
             "round": rnd,
             "rule": cand.rule_id,
@@ -197,7 +200,7 @@ def run_live_code_rsi_benchmark(out_path: pathlib.Path | None = None, *, seed: i
             "gate": gate,
         })
 
-    post_eps = [_execute_task(t, gov.active_rules, seed=seed) for t in LIVE_TASKS]
+    post_eps = cur_eps
     post_pass = sum(1 for e in post_eps if e.passed) / len(post_eps)
     post_anchor = sum(1 for t, e in zip(LIVE_TASKS, post_eps) if t.split == "anchor" and e.passed)
 

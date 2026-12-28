@@ -93,9 +93,11 @@ class RSIGovernor:
         self,
         candidate: PolicyRule,
         eval_fn: Callable[[list[PolicyRule]], list[EpisodeResult]],
+        *,
+        parent_episodes: list[EpisodeResult] | None = None,
     ) -> dict:
         """Evaluates `candidate` on regression + unseen tasks; rolls back on regression."""
-        baseline_eps = eval_fn(self.active_rules)
+        baseline_eps = parent_episodes if parent_episodes is not None else eval_fn(self.active_rules)
         base_pass = sum(1 for e in baseline_eps if e.passed)
 
         trial_rules = [*self.active_rules, candidate]
@@ -212,31 +214,21 @@ def compute_pareto_frontier(points: list[ParetoPoint]) -> list[ParetoPoint]:
     """Return non-dominated points maximizing `pass_at_1` and minimizing `compute_cost`."""
     if not points:
         return []
-    frontier: list[ParetoPoint] = []
-    for i, pt in enumerate(points):
-        dominated = False
-        for j, other in enumerate(points):
-            if i == j:
-                continue
-            better_or_eq = (
-                other.pass_at_1 >= pt.pass_at_1
-                and other.compute_cost <= pt.compute_cost
-            )
-            strictly_better = (
-                other.pass_at_1 > pt.pass_at_1
-                or other.compute_cost < pt.compute_cost
-            )
-            if better_or_eq and strictly_better:
-                dominated = True
-                break
-        if not dominated:
-            frontier.append(
-                ParetoPoint(
-                    label=pt.label,
-                    pass_at_1=pt.pass_at_1,
-                    compute_cost=pt.compute_cost,
-                    rules_count=pt.rules_count,
-                    is_pareto_optimal=True,
-                )
-            )
+    from rsi_engine.native_bridge import pareto_frontier_2d
+
+    is_par, _ = pareto_frontier_2d(
+        [p.pass_at_1 for p in points],
+        [p.compute_cost for p in points],
+    )
+    frontier = [
+        ParetoPoint(
+            label=pt.label,
+            pass_at_1=pt.pass_at_1,
+            compute_cost=pt.compute_cost,
+            rules_count=pt.rules_count,
+            is_pareto_optimal=True,
+        )
+        for pt, ok in zip(points, is_par)
+        if ok
+    ]
     return sorted(frontier, key=lambda p: (p.compute_cost, -p.pass_at_1))

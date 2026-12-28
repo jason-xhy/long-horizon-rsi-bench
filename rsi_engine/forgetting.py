@@ -113,3 +113,61 @@ class ForgettingGate:
         }
         self.gate_log.append(record)
         return record
+
+    def enforce_paired_sequential(
+        self,
+        candidate: PolicyRule,
+        current_rules: list[PolicyRule],
+        parent_episodes: list[EpisodeResult],
+        eval_fn: Callable[[list[PolicyRule]], list[EpisodeResult]],
+        *,
+        target_diff: int = 1,
+        alpha: float = 0.01,
+        drift_reset_idx: int = 1,
+        perm: list[int] | None = None,
+    ) -> dict:
+        """AV-PSG paired sequential gating with parent outcome reuse & C++17 native bounds."""
+        from rsi_engine.native_bridge import avpsg_evaluate_paired
+
+        trial_rules = [*current_rules, candidate]
+        trial_eps = eval_fn(trial_rules)
+
+        z_parent = [1 if ep.passed else 0 for ep in parent_episodes]
+        y_cand = [1 if ep.passed else 0 for ep in trial_eps]
+        n_tasks = min(len(z_parent), len(y_cand))
+
+        decision, cells_eval, det_lo, det_hi = avpsg_evaluate_paired(
+            y_cand[:n_tasks],
+            z_parent[:n_tasks],
+            perm=perm,
+            target_diff=target_diff,
+            alpha=alpha,
+            drift_reset_idx=drift_reset_idx,
+        )
+
+        # Fail-closed zero-forgetting verification on evaluated tasks
+        base_passed = {ep.task_id for ep in parent_episodes if ep.passed}
+        trial_passed = {ep.task_id for ep in trial_eps if ep.passed}
+        newly_failed = sorted(base_passed - trial_passed)
+        forgetting = round(len(newly_failed) / max(1, len(base_passed)), 4) if base_passed else 0.0
+
+        accepted = (decision == 1) and (forgetting == 0.0) and (len(trial_passed) > 0)
+        # Savings count both reused parent cells (n_tasks) and early-stopped candidate cells
+        total_naive_cells = 2 * n_tasks
+        actual_cells = cells_eval
+        eval_savings_pct = round(100.0 * (1.0 - actual_cells / max(1, total_naive_cells)), 2)
+
+        record = {
+            "candidate_rule": candidate.rule_id,
+            "decision": decision,
+            "accepted": accepted,
+            "forgetting_rate": forgetting,
+            "cells_evaluated": cells_eval,
+            "naive_cells": total_naive_cells,
+            "eval_savings_pct": eval_savings_pct,
+            "det_lower": det_lo,
+            "det_upper": det_hi,
+            "newly_failed_tasks": newly_failed,
+        }
+        self.gate_log.append(record)
+        return record

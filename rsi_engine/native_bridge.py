@@ -1,0 +1,277 @@
+"""Cross-platform ctypes bridge to the C++17 native RSI kernel.
+
+Automatically compiles `rsi_engine/native/rsi_kernel.cpp` with `-O3 -std=c++17`
+if the shared library is missing or stale, and falls back to exact pure-Python
+implementations if no C++17 compiler is available.
+"""
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import pathlib
+import random
+import shutil
+import subprocess
+import sys
+
+_NATIVE_DIR = pathlib.Path(__file__).resolve().parent / "native"
+_SRC_PATH = _NATIVE_DIR / "rsi_kernel.cpp"
+
+
+def _lib_filename() -> str:
+    if sys.platform == "darwin":
+        return "librsi_kernel.dylib"
+    if os.name == "nt":
+        return "rsi_kernel.dll"
+    return "librsi_kernel.so"
+
+
+def _load_or_compile_lib() -> ctypes.CDLL | None:
+    lib_path = _NATIVE_DIR / _lib_filename()
+    needs_build = (
+        not lib_path.exists()
+        or (_SRC_PATH.exists() and _SRC_PATH.stat().st_mtime > lib_path.stat().st_mtime)
+    )
+    if needs_build and _SRC_PATH.exists():
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        if compiler:
+            cmd = [compiler, "-O3", "-std=c++17", "-shared"]
+            if os.name != "nt":
+                cmd.append("-fPIC")
+            cmd.extend([str(_SRC_PATH), "-o", str(lib_path)])
+            try:
+                subprocess.run(cmd, check=True, capture_output=True, timeout=30)
+            except (subprocess.SubprocessError, OSError):
+                pass
+    if not lib_path.exists():
+        return None
+    try:
+        lib = ctypes.CDLL(str(lib_path))
+        lib.rsi_avpsg_evaluate_paired.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_int32),
+        ]
+        lib.rsi_avpsg_evaluate_paired.restype = ctypes.c_int
+
+        lib.rsi_cdg_affected_tasks.argtypes = [
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_int32,
+        ]
+        lib.rsi_cdg_affected_tasks.restype = ctypes.c_int32
+
+        lib.rsi_shapley_bitset_exact.argtypes = [
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        lib.rsi_shapley_bitset_exact.restype = None
+
+        lib.rsi_shapley_bitset_mc.argtypes = [
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_uint64,
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        lib.rsi_shapley_bitset_mc.restype = None
+
+        lib.rsi_pareto_frontier_2d.argtypes = [
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        lib.rsi_pareto_frontier_2d.restype = None
+        return lib
+    except OSError:
+        return None
+
+
+_LIB = _load_or_compile_lib()
+
+
+def is_native_available() -> bool:
+    return _LIB is not None
+
+
+def avpsg_evaluate_paired(
+    y_cand: list[int],
+    z_parent: list[int],
+    *,
+    perm: list[int] | None = None,
+    target_diff: int = 0,
+    max_budget: int = 0,
+    alpha: float = 0.01,
+    drift_reset_idx: int = 1,
+) -> tuple[int, int, int, int]:
+    """Run AV-PSG paired sequential gating.
+
+    Returns (decision, cells_evaluated, det_lower, det_upper) where decision is:
+      1 = ACCEPT, -1 = REJECT/NONE_BETTER, 0 = UNDECIDED (fail-closed).
+    """
+    n = len(y_cand)
+    if n == 0:
+        return 0, 0, 0, 0
+    if _LIB is not None:
+        y_arr = (ctypes.c_uint8 * n)(*y_cand)
+        z_arr = (ctypes.c_uint8 * n)(*z_parent)
+        p_arr = (ctypes.c_int32 * n)(*perm) if perm is not None else None
+        c_eval = ctypes.c_int32(0)
+        d_lo = ctypes.c_int32(0)
+        d_hi = ctypes.c_int32(0)
+        dec = _LIB.rsi_avpsg_evaluate_paired(
+            y_arr,
+            z_arr,
+            p_arr,
+            n,
+            int(target_diff),
+            int(max_budget),
+            float(alpha),
+            int(drift_reset_idx),
+            ctypes.byref(c_eval),
+            ctypes.byref(d_lo),
+            ctypes.byref(d_hi),
+        )
+        return int(dec), int(c_eval.value), int(d_lo.value), int(d_hi.value)
+
+    # Pure-Python fallback
+    budget = max_budget if 0 < max_budget < n else n
+    r_obs = 0
+    for h in range(1, budget + 1):
+        idx = perm[h - 1] if perm is not None else (h - 1)
+        r_obs += int(y_cand[idx]) - int(z_parent[idx])
+        rem = n - h
+        det_l, det_u = r_obs - rem, r_obs + rem
+        if det_l >= target_diff:
+            return 1, h, det_l, det_u
+        if det_u < target_diff:
+            return -1, h, det_l, det_u
+    return 0, budget, r_obs - (n - budget), r_obs + (n - budget)
+
+
+def cdg_affected_tasks(
+    row_ptr: list[int],
+    col_idx: list[int],
+    modified_rules: list[int],
+    n_tasks: int,
+) -> list[bool]:
+    """Return boolean mask of tasks in the causal cone of `modified_rules`."""
+    n_rules = len(modified_rules)
+    if _LIB is not None and n_rules > 0 and n_tasks > 0:
+        rp_arr = (ctypes.c_int32 * len(row_ptr))(*row_ptr)
+        ci_arr = (ctypes.c_int32 * max(1, len(col_idx)))(*(col_idx or [0]))
+        mr_arr = (ctypes.c_uint8 * n_rules)(*modified_rules)
+        out_arr = (ctypes.c_uint8 * n_tasks)()
+        _LIB.rsi_cdg_affected_tasks(rp_arr, ci_arr, n_rules, mr_arr, out_arr, n_tasks)
+        return [bool(out_arr[i]) for i in range(n_tasks)]
+
+    affected = [False] * n_tasks
+    for r, mod in enumerate(modified_rules):
+        if not mod:
+            continue
+        for e in range(row_ptr[r], row_ptr[r + 1]):
+            t = col_idx[e]
+            if 0 <= t < n_tasks:
+                affected[t] = True
+    return affected
+
+
+def pack_bitmasks(rule_solved_indices: list[list[int]], base_solved_indices: list[int], n_tasks: int) -> tuple[list[int], list[int], int]:
+    """Pack per-rule solved task indices into `uint64_t` words."""
+    n_words = max(1, (n_tasks + 63) // 64)
+    base_words = [0] * n_words
+    for t in base_solved_indices:
+        base_words[t >> 6] |= 1 << (t & 63)
+    rule_words: list[int] = []
+    for indices in rule_solved_indices:
+        words = [0] * n_words
+        for t in indices:
+            words[t >> 6] |= 1 << (t & 63)
+        rule_words.extend(words)
+    return rule_words, base_words, n_words
+
+
+def shapley_bitset(
+    rule_solved_indices: list[list[int]],
+    base_solved_indices: list[int],
+    n_tasks: int,
+    *,
+    max_exact_n: int = 16,
+    n_samples: int = 128,
+    seed: int = 42,
+) -> list[float]:
+    """Compute Shapley values over bit-packed rule coverage masks in C++17."""
+    n_rules = len(rule_solved_indices)
+    if n_rules == 0 or n_tasks <= 0:
+        return []
+    rule_words, base_words, n_words = pack_bitmasks(rule_solved_indices, base_solved_indices, n_tasks)
+    if _LIB is not None:
+        rm_arr = (ctypes.c_uint64 * len(rule_words))(*rule_words)
+        bm_arr = (ctypes.c_uint64 * n_words)(*base_words)
+        out_arr = (ctypes.c_double * n_rules)()
+        if n_rules <= max_exact_n:
+            _LIB.rsi_shapley_bitset_exact(rm_arr, bm_arr, n_rules, n_words, n_tasks, out_arr)
+        else:
+            _LIB.rsi_shapley_bitset_mc(rm_arr, bm_arr, n_rules, n_words, n_tasks, n_samples, seed, out_arr)
+        return [float(out_arr[i]) for i in range(n_rules)]
+
+    # Pure-Python fallback
+    base_set = set(base_solved_indices)
+    rule_sets = [set(x) for x in rule_solved_indices]
+    phi = [0.0] * n_rules
+    rng = random.Random(seed)
+    idx_list = list(range(n_rules))
+    for _ in range(n_samples):
+        rng.shuffle(idx_list)
+        cur = set(base_set)
+        for r in idx_list:
+            nxt = cur | rule_sets[r]
+            phi[r] += (len(nxt) - len(cur)) / n_tasks
+            cur = nxt
+    return [p / n_samples for p in phi]
+
+
+def pareto_frontier_2d(pass_at_1: list[float], compute_cost: list[float]) -> tuple[list[bool], list[float]]:
+    """Compute 2D Pareto optimality flags and crowding distances in C++17."""
+    m = len(pass_at_1)
+    if m == 0:
+        return [], []
+    if _LIB is not None:
+        p_arr = (ctypes.c_double * m)(*pass_at_1)
+        c_arr = (ctypes.c_double * m)(*compute_cost)
+        out_par = (ctypes.c_uint8 * m)()
+        out_crowd = (ctypes.c_double * m)()
+        _LIB.rsi_pareto_frontier_2d(p_arr, c_arr, m, out_par, out_crowd)
+        return [bool(out_par[i]) for i in range(m)], [float(out_crowd[i]) for i in range(m)]
+
+    is_par = []
+    for i in range(m):
+        dom = any(
+            (pass_at_1[j] >= pass_at_1[i] and compute_cost[j] <= compute_cost[i])
+            and (pass_at_1[j] > pass_at_1[i] or compute_cost[j] < compute_cost[i])
+            for j in range(m)
+            if j != i
+        )
+        is_par.append(not dom)
+    return is_par, [0.0] * m

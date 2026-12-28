@@ -63,7 +63,6 @@ def run_in_sandbox(
             f"random.seed({int(seed)})\n"
             f"{test_code}\n"
         )
-        (tmp_dir / "verify.py").write_text(seeded_test, encoding="utf-8")
 
         clean_env: dict[str, str] = {
             "PATH": os.environ.get("PATH", ""),
@@ -76,7 +75,8 @@ def run_in_sandbox(
 
         try:
             proc = subprocess.run(
-                [sys.executable, "-s", "verify.py"],
+                [sys.executable, "-s", "-"],
+                input=seeded_test.encode("utf-8"),
                 cwd=tmp_dir,
                 env=clean_env,
                 capture_output=True,
