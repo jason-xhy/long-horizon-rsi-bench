@@ -57,11 +57,16 @@ def run_in_sandbox(
         tmp_dir = pathlib.Path(tmp)
         (tmp_dir / "candidate.py").write_text(candidate_code, encoding="utf-8")
 
+        nonce = os.urandom(16).hex()
+        sentinel = f"__RSI_SANDBOX_OK_{nonce}__"
         seeded_test = (
-            "import random, sys\n"
+            "import os as __rsi_os, random, sys\n"
+            "__rsi_out_fd = __rsi_os.dup(1)\n"
             f"sys.path.insert(0, {str(tmp_dir)!r})\n"
             f"random.seed({int(seed)})\n"
             f"{test_code}\n"
+            f"__rsi_os.write(__rsi_out_fd, {sentinel.encode('ascii')!r})\n"
+            "__rsi_os.close(__rsi_out_fd)\n"
         )
 
         clean_env: dict[str, str] = {
@@ -84,10 +89,15 @@ def run_in_sandbox(
                 check=False,
             )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            out_txt, out_trunc = _cap_text(proc.stdout, max_output_bytes)
+            raw_stdout = proc.stdout or b""
+            sentinel_bytes = sentinel.encode("ascii")
+            sentinel_seen = sentinel_bytes in raw_stdout
+            if sentinel_seen:
+                raw_stdout = raw_stdout.replace(sentinel_bytes, b"", 1)
+            out_txt, out_trunc = _cap_text(raw_stdout, max_output_bytes)
             err_txt, err_trunc = _cap_text(proc.stderr, max_output_bytes)
             return SandboxResult(
-                passed=proc.returncode == 0,
+                passed=(proc.returncode == 0 and sentinel_seen),
                 returncode=proc.returncode,
                 stdout=out_txt,
                 stderr=err_txt,
