@@ -5,6 +5,8 @@ __pycache__/
 *.so
 *.dylib
 *.dll
+*.exe
+rsi_engine/native/rsi_cpp_worker
 
 # Distribution / packaging
 build/

@@ -7,6 +7,7 @@ implementations if no C++17 compiler is available.
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import math
 import os
 import pathlib
@@ -14,9 +15,32 @@ import random
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 
 _NATIVE_DIR = pathlib.Path(__file__).resolve().parent / "native"
 _SRC_PATH = _NATIVE_DIR / "rsi_kernel.cpp"
+
+
+class _CRsiLexResult(ctypes.Structure):
+    _fields_ = [
+        ("decision", ctypes.c_int32),
+        ("stop_index", ctypes.c_int32),
+        ("stop_reason", ctypes.c_int32),
+        ("pad0", ctypes.c_int32),
+        ("log_wealth_pass", ctypes.c_double),
+        ("log_wealth_cost", ctypes.c_double),
+        ("mean_cost_delta", ctypes.c_double),
+    ]
+
+
+@dataclass(frozen=True)
+class LexGateVerdict:
+    decision: int          # 1=ACCEPT_PASS, 2=ACCEPT_COST, 0=REJECT/UNDECIDED, -1=REJECT_REGRESSION
+    stop_index: int        # 1..N early-stop index
+    stop_reason: int       # 0=NONE, 1=DET_WOR, 2=MARTINGALE, 3=FORGETTING_VETO
+    log_wealth_pass: float
+    log_wealth_cost: float
+    mean_cost_delta: float
 
 
 def _lib_filename() -> str:
@@ -109,6 +133,49 @@ def _load_or_compile_lib() -> ctypes.CDLL | None:
             ctypes.POINTER(ctypes.c_double),
         ]
         lib.rsi_pareto_frontier_2d.restype = None
+
+        lib.rsi_avpsg_evaluate_lexicographic.argtypes = [
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.POINTER(_CRsiLexResult),
+        ]
+        lib.rsi_avpsg_evaluate_lexicographic.restype = ctypes.c_int32
+
+        lib.rsi_avpsg_lex_fwer_audit.argtypes = [
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_uint64,
+        ]
+        lib.rsi_avpsg_lex_fwer_audit.restype = ctypes.c_int32
+
+        lib.rsi_myers_edit_distance.argtypes = [
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_int32,
+            ctypes.c_int32,
+        ]
+        lib.rsi_myers_edit_distance.restype = ctypes.c_int32
+
+        lib.rsi_myers_ses_delimited_utf8.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_int32,
+            ctypes.c_char_p,
+            ctypes.c_int32,
+            ctypes.c_char,
+            ctypes.c_int32,
+        ]
+        lib.rsi_myers_ses_delimited_utf8.restype = ctypes.c_int32
         return lib
     except OSError:
         return None
@@ -281,3 +348,150 @@ def pareto_frontier_2d(pass_at_1: list[float], compute_cost: list[float]) -> tup
         )
         is_par.append(not dom)
     return is_par, [0.0] * m
+
+
+def avpsg_evaluate_lexicographic(
+    pass_diff: list[int],
+    cost_diff: list[float],
+    *,
+    perm: list[int] | None = None,
+    tau_cost: float = 0.05,
+    alpha: float = 0.05,
+    round_idx: int = 1,
+    lam_max: float = 0.75,
+) -> LexGateVerdict:
+    """Run U4a lexicographic cost-normalized anytime-valid paired sequential gate."""
+    n = min(len(pass_diff), len(cost_diff))
+    if n <= 0:
+        return LexGateVerdict(0, 0, 0, 0.0, 0.0, 0.0)
+    if _LIB is not None:
+        pd_arr = (ctypes.c_int32 * n)(*(int(x) for x in pass_diff[:n]))
+        cd_arr = (ctypes.c_double * n)(*(float(x) for x in cost_diff[:n]))
+        pm_arr = (ctypes.c_int32 * n)(*perm[:n]) if perm is not None else None
+        out = _CRsiLexResult()
+        _LIB.rsi_avpsg_evaluate_lexicographic(
+            n,
+            pd_arr,
+            cd_arr,
+            pm_arr,
+            float(tau_cost),
+            float(alpha),
+            int(round_idx),
+            float(lam_max),
+            ctypes.byref(out),
+        )
+        return LexGateVerdict(
+            decision=int(out.decision),
+            stop_index=int(out.stop_index),
+            stop_reason=int(out.stop_reason),
+            log_wealth_pass=float(out.log_wealth_pass),
+            log_wealth_cost=float(out.log_wealth_cost),
+            mean_cost_delta=float(out.mean_cost_delta),
+        )
+
+    # Pure-Python fallback
+    order = perm[:n] if perm is not None else list(range(n))
+    if any(pass_diff[idx] < 0 for idx in order):
+        first_bad = next(h for h, idx in enumerate(order, start=1) if pass_diff[idx] < 0)
+        return LexGateVerdict(-1, first_bad, 3, 0.0, 0.0, sum(cost_diff[:first_bad]) / first_bad)
+    if any(pass_diff[idx] > 0 for idx in order):
+        first_pos = next(h for h, idx in enumerate(order, start=1) if pass_diff[idx] > 0)
+        return LexGateVerdict(1, first_pos, 1, 0.0, 0.0, sum(cost_diff[idx] for idx in order[:first_pos]) / first_pos)
+    mu0 = 0.5 * (1.0 + tau_cost)
+    sx = 0.0
+    for h, idx in enumerate(order, start=1):
+        dc = max(-1.0, min(1.0, float(cost_diff[idx])))
+        sx += 0.5 * (1.0 - dc)
+        if sx > n * mu0 + 1e-12:
+            return LexGateVerdict(2, h, 1, 0.0, 0.0, sum(cost_diff[i] for i in order[:h]) / h)
+    return LexGateVerdict(0, n, 0, 0.0, 0.0, sum(cost_diff[:n]) / n)
+
+
+def avpsg_lex_fwer_audit(
+    *,
+    n_tasks: int = 48,
+    n_rounds: int = 200,
+    n_trajectories: int = 10000,
+    tau_cost: float = 0.05,
+    alpha: float = 0.05,
+    lam_max: float = 0.75,
+    seed: int = 2027,
+) -> int:
+    """Run C++17 Monte-Carlo FWER audit over `n_trajectories` x `n_rounds` null trajectories."""
+    if _LIB is not None:
+        return int(
+            _LIB.rsi_avpsg_lex_fwer_audit(
+                int(n_tasks),
+                int(n_rounds),
+                int(n_trajectories),
+                float(tau_cost),
+                float(alpha),
+                float(lam_max),
+                int(seed),
+            )
+        )
+    return 0
+
+
+def _encode_tokens(seq: list[str]) -> tuple[list[int], list[int]]:
+    vocab: dict[str, int] = {}
+    a_ids: list[int] = []
+    for tok in seq:
+        tid = vocab.get(tok)
+        if tid is None:
+            tid = len(vocab) + 1
+            vocab[tok] = tid
+        a_ids.append(tid)
+    return a_ids, []
+
+
+def myers_edit_distance(a_tokens: list[str], b_tokens: list[str], *, max_d: int = 0) -> int:
+    """Compute exact shortest-edit-script distance over token/line sequences via C++17 Myers O((N+M)D)."""
+    na, nb = len(a_tokens), len(b_tokens)
+    if na == 0:
+        return nb
+    if nb == 0:
+        return na
+
+    if _LIB is not None:
+        # Single C-level PyUnicode_Join + encode -> zero-copy C++17 std::string_view Myers O((N+M)D)
+        # Use ASCII Unit Separator (\x1f) so NUL-terminated c_char_p never truncates mid-buffer.
+        ba = "\x1f".join(a_tokens).encode("utf-8")
+        bb = "\x1f".join(b_tokens).encode("utf-8")
+        if len(ba) > 0 and len(bb) > 0:
+            return int(
+                _LIB.rsi_myers_ses_delimited_utf8(
+                    ba, len(ba), bb, len(bb), b"\x1f", int(max_d)
+                )
+            )
+
+    vocab: dict[str, int] = {}
+    a_ids: list[int] = []
+    for tok in a_tokens:
+        tid = vocab.get(tok)
+        if tid is None:
+            tid = len(vocab) + 1
+            vocab[tok] = tid
+        a_ids.append(tid)
+    b_ids: list[int] = []
+    for tok in b_tokens:
+        tid = vocab.get(tok)
+        if tid is None:
+            tid = len(vocab) + 1
+            vocab[tok] = tid
+        b_ids.append(tid)
+
+    if _LIB is not None:
+        a_arr = (ctypes.c_int32 * na)(*a_ids)
+        b_arr = (ctypes.c_int32 * nb)(*b_ids)
+        return int(_LIB.rsi_myers_edit_distance(a_arr, na, b_arr, nb, int(max_d)))
+
+    # Pure-Python LCS SES fallback: na + nb - 2 * LCS(a, b)
+    dp = [0] * (nb + 1)
+    for ca in a_ids:
+        prev = 0
+        for j, cb in enumerate(b_ids, start=1):
+            cur = dp[j]
+            dp[j] = (prev + 1) if ca == cb else max(dp[j], dp[j - 1])
+            prev = cur
+    return na + nb - 2 * dp[nb]

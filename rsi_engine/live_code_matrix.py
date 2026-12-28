@@ -405,26 +405,28 @@ def run_s4_interference_lifecycle_benchmark(seeds: tuple[int, ...] = (42, 43, 44
 # ---------------------------------------------------------------------------
 
 def run_live_matrix_benchmark(seed: int = 42) -> dict[str, Any]:
-    """Run the 48-task live Py+C++17 matrix across 8 evolution rounds + S3 Pareto sweep."""
+    """Run the 48-task live Py+C++17 matrix across 8 evolution rounds + S3 Pareto sweep.
+
+    Round 3 hardening: C++17 unity-DLL tasks are executed strictly out-of-process via
+    `CppWorkerPool` (`rsi_cpp_worker`) rather than in-process `ctypes.CDLL`, so candidate
+    native faults or infinite loops can never crash or deadlock the parent verifier.
+    """
+    from rsi_engine.cpp_sandbox import CppWorkerPool
+
     t_start = time.perf_counter()
     cpp_tasks = [t for t in LIVE_MATRIX_48 if t.lang == "cpp"]
     t_build0 = time.perf_counter()
     unity_path = build_unity_dll(cpp_tasks)
     unity_build_ms = round((time.perf_counter() - t_build0) * 1000.0, 2)
 
-    unity_lib = ctypes.CDLL(str(unity_path))
-    for t in cpp_tasks:
-        sym_base, sym_rep = t.fn_name.split("|")
-        for sym in (sym_base, sym_rep):
-            fn = getattr(unity_lib, sym)
-            fn.argtypes = [ctypes.c_int64]
-            fn.restype = ctypes.c_int64
-
     skill_states: dict[str, str] = {}  # rule_id -> active | dormant | retired
     gov = RSIGovernor()
     gate = ForgettingGate()
 
-    with WorkerPool(n=2, mem_mb=128, active_procs=1, cpu_ms=2000, seed=seed) as pool:
+    with (
+        WorkerPool(n=2, mem_mb=128, active_procs=1, cpu_ms=2000, seed=seed) as pool,
+        CppWorkerPool(n=1, mem_mb=128, active_procs=1, cpu_ms=2000) as cpp_pool,
+    ):
         def eval_all(rules: list[PolicyRule], *, step_cap: int = 100) -> list[EpisodeResult]:
             active_cats = {r.trigger_category for r in rules if skill_states.get(r.rule_id, "active") == "active"}
             results: list[EpisodeResult] = []
@@ -453,9 +455,9 @@ def run_live_matrix_benchmark(seed: int = 42) -> dict[str, Any]:
                     passed = v.ok and v.outputs == t.expected
                 else:
                     sym_base, sym_rep = t.fn_name.split("|")
-                    fn = getattr(unity_lib, sym_rep if repaired else sym_base)
-                    outs = [int(fn(int(c["args"][0]))) for c in t.cases]
-                    passed = outs == t.expected
+                    sym = sym_rep if repaired else sym_base
+                    cv = cpp_pool.call_batch(unity_path, sym, t.cases, abi=1, timeout_ms=500)
+                    passed = cv.ok and cv.outputs == t.expected
 
                 err = "" if passed else f"{t.target_category or 'regression'}: mismatch on {t.task_id}"
                 results.append(
@@ -512,6 +514,7 @@ def run_live_matrix_benchmark(seed: int = 42) -> dict[str, Any]:
             pass_arr.append(solved / len(b_eps))
             cost_arr.append(float(sum(e.tokens_used for e in b_eps)))
         is_pareto, crowding = pareto_frontier_2d(pass_arr, cost_arr)
+        cpp_pool.unload_all()
 
     final_pass_rate = sum(1 for e in cur_eps if e.passed) / len(cur_eps)
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -524,6 +527,7 @@ def run_live_matrix_benchmark(seed: int = 42) -> dict[str, Any]:
         "total_tasks": len(LIVE_MATRIX_48),
         "n_py": sum(1 for t in LIVE_MATRIX_48 if t.lang == "py"),
         "n_cpp": len(cpp_tasks),
+        "cpp_out_of_process_isolated": True,
         "unity_build_ms": unity_build_ms,
         "initial_pass_rate": round(initial_pass_rate, 4),
         "final_pass_rate": round(final_pass_rate, 4),

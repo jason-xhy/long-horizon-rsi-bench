@@ -171,3 +171,78 @@ class ForgettingGate:
         }
         self.gate_log.append(record)
         return record
+
+    def enforce_lexicographic_sequential(
+        self,
+        candidate: PolicyRule,
+        current_rules: list[PolicyRule],
+        parent_episodes: list[EpisodeResult],
+        eval_fn: Callable[[list[PolicyRule]], list[EpisodeResult]],
+        *,
+        tau_cost: float = 0.05,
+        alpha: float = 0.05,
+        round_idx: int = 1,
+        lam_max: float = 0.75,
+        c_max: float | None = None,
+        perm: list[int] | None = None,
+    ) -> dict:
+        """Lexicographic anytime-valid paired sequential gate (accuracy OR zero-forgetting cost drop)."""
+        from rsi_engine.native_bridge import avpsg_evaluate_lexicographic
+
+        trial_rules = [*current_rules, candidate]
+        trial_eps = eval_fn(trial_rules)
+        n_tasks = min(len(parent_episodes), len(trial_eps))
+
+        pass_diff = [
+            (1 if trial_eps[i].passed else 0) - (1 if parent_episodes[i].passed else 0)
+            for i in range(n_tasks)
+        ]
+        # Composite cost proxy: tokens_used + 100 * steps_taken (or pure steps if tokens==0)
+        parent_costs = [
+            float(parent_episodes[i].tokens_used or 0) + 100.0 * float(parent_episodes[i].steps_taken)
+            for i in range(n_tasks)
+        ]
+        trial_costs = [
+            float(trial_eps[i].tokens_used or 0) + 100.0 * float(trial_eps[i].steps_taken)
+            for i in range(n_tasks)
+        ]
+        scale = float(c_max) if (c_max is not None and c_max > 0) else max([1.0, *parent_costs])
+        cost_diff = [
+            max(-1.0, min(1.0, (trial_costs[i] - parent_costs[i]) / scale))
+            for i in range(n_tasks)
+        ]
+
+        verdict = avpsg_evaluate_lexicographic(
+            pass_diff,
+            cost_diff,
+            perm=perm,
+            tau_cost=tau_cost,
+            alpha=alpha,
+            round_idx=round_idx,
+            lam_max=lam_max,
+        )
+
+        base_passed = {ep.task_id for ep in parent_episodes[:n_tasks] if ep.passed}
+        trial_passed = {ep.task_id for ep in trial_eps[:n_tasks] if ep.passed}
+        newly_failed = sorted(base_passed - trial_passed)
+        forgetting = round(len(newly_failed) / max(1, len(base_passed)), 4) if base_passed else 0.0
+
+        accepted = (verdict.decision in (1, 2)) and (forgetting == 0.0) and (len(trial_passed) > 0)
+        record = {
+            "candidate_rule": candidate.rule_id,
+            "decision": verdict.decision,
+            "accept_mode": (
+                "accuracy_gain" if verdict.decision == 1
+                else ("efficiency_gain" if verdict.decision == 2 else "rejected")
+            ),
+            "accepted": accepted,
+            "forgetting_rate": forgetting,
+            "stop_index": verdict.stop_index,
+            "stop_reason": verdict.stop_reason,
+            "log_wealth_pass": round(verdict.log_wealth_pass, 4),
+            "log_wealth_cost": round(verdict.log_wealth_cost, 4),
+            "mean_cost_delta": round(verdict.mean_cost_delta, 4),
+            "newly_failed_tasks": newly_failed,
+        }
+        self.gate_log.append(record)
+        return record

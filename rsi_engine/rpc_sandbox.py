@@ -264,7 +264,8 @@ class WinJobSandbox:
         self._spawn()
 
     def _spawn(self) -> None:
-        self._line_queue = queue.Queue()
+        lq: queue.Queue[bytes | None] = queue.Queue()
+        self._line_queue = lq
         clean_env = {
             "PATH": os.environ.get("PATH", ""),
             "PYTHONHASHSEED": str(int(self.seed)),
@@ -284,29 +285,36 @@ class WinJobSandbox:
         else:
             popen_kwargs["start_new_session"] = True
 
-        self._proc = subprocess.Popen(
+        proc = subprocess.Popen(
             [sys.executable, "-s", "-c", _WORKER_CODE],
             **popen_kwargs,
         )
+        self._proc = proc
         if os.name == "nt" and self._job_handle is not None:
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             PROCESS_ALL_ACCESS = 0x1F0FFF
-            h_proc = kernel32.OpenProcess(PROCESS_ALL_ACCESS, False, self._proc.pid)
+            h_proc = kernel32.OpenProcess(PROCESS_ALL_ACCESS, False, proc.pid)
             if h_proc:
                 kernel32.AssignProcessToJobObject(self._job_handle, h_proc)
                 kernel32.CloseHandle(h_proc)
 
-        self._reader_thread = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader_thread = threading.Thread(
+            target=self._read_loop, args=(proc, lq, self.max_output_bytes), daemon=True
+        )
         self._reader_thread.start()
         try:
-            self._line_queue.get(timeout=5.0)
+            lq.get(timeout=5.0)
         except queue.Empty:
             pass
 
-    def _read_loop(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            self._line_queue.put(None)
+    @staticmethod
+    def _read_loop(
+        proc: subprocess.Popen[bytes],
+        lq: queue.Queue[bytes | None],
+        max_output_bytes: int,
+    ) -> None:
+        if proc.stdout is None:
+            lq.put(None)
             return
         buf = bytearray()
         try:
@@ -320,17 +328,17 @@ class WinJobSandbox:
                     idx = buf.index(b"\n")
                     line = bytes(buf[:idx])
                     del buf[: idx + 1]
-                    if len(line) > self.max_output_bytes:
-                        self._line_queue.put(b'{"id":null,"ok":false,"error":"output_cap_exceeded"}')
+                    if len(line) > max_output_bytes:
+                        lq.put(b'{"id":null,"ok":false,"error":"output_cap_exceeded"}')
                     else:
-                        self._line_queue.put(line)
-                if len(buf) > self.max_output_bytes:
-                    self._line_queue.put(b'{"id":null,"ok":false,"error":"output_cap_exceeded"}')
+                        lq.put(line)
+                if len(buf) > max_output_bytes:
+                    lq.put(b'{"id":null,"ok":false,"error":"output_cap_exceeded"}')
                     break
         except OSError:
             pass
         finally:
-            self._line_queue.put(None)
+            lq.put(None)
 
     def _kill_and_respawn(self) -> None:
         self._terminate_proc()
