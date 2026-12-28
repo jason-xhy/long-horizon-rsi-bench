@@ -37,7 +37,9 @@ def _load_or_compile_lib() -> ctypes.CDLL | None:
         compiler = shutil.which("g++") or shutil.which("clang++")
         if compiler:
             cmd = [compiler, "-O3", "-std=c++17", "-shared"]
-            if os.name != "nt":
+            if os.name == "nt":
+                cmd.extend(["-static-libgcc", "-static-libstdc++"])
+            else:
                 cmd.append("-fPIC")
             cmd.extend([str(_SRC_PATH), "-o", str(lib_path)])
             try:
@@ -47,6 +49,10 @@ def _load_or_compile_lib() -> ctypes.CDLL | None:
     if not lib_path.exists():
         return None
     try:
+        if os.name == "nt":
+            gpp = shutil.which("g++")
+            if gpp and hasattr(os, "add_dll_directory"):
+                os.add_dll_directory(str(pathlib.Path(gpp).parent))
         lib = ctypes.CDLL(str(lib_path))
         lib.rsi_avpsg_evaluate_paired.argtypes = [
             ctypes.POINTER(ctypes.c_uint8),
