@@ -28,6 +28,7 @@ class ForgettingGate:
 
     snapshots: list[GenerationSnapshot] = field(default_factory=list)
     gate_log: list[dict] = field(default_factory=list)
+    u5_stage_b_rejections: list[int] = field(default_factory=list)
 
     def record_generation(
         self,
@@ -240,6 +241,114 @@ class ForgettingGate:
             "stop_index": verdict.stop_index,
             "stop_reason": verdict.stop_reason,
             "log_wealth_pass": round(verdict.log_wealth_pass, 4),
+            "log_wealth_cost": round(verdict.log_wealth_cost, 4),
+            "mean_cost_delta": round(verdict.mean_cost_delta, 4),
+            "newly_failed_tasks": newly_failed,
+        }
+        self.gate_log.append(record)
+        return record
+
+    def enforce_lexicographic_u5(
+        self,
+        candidate: PolicyRule,
+        current_rules: list[PolicyRule],
+        parent_episodes: list[EpisodeResult],
+        eval_fn: Callable[[list[PolicyRule]], list[EpisodeResult]],
+        *,
+        tau_cost: float = 0.05,
+        alpha: float = 0.05,
+        schedule_mode: str = "hybrid",
+        horizon_T: int = 200,
+        param: float = 0.05,
+        lam_max: float = 0.80,
+        c_max: float | None = None,
+        perm: list[int] | None = None,
+    ) -> dict:
+        """U5a strong-FWER lexicographic gate with Stage-A predictable index gating & Bretz wealth recycling."""
+        from rsi_engine.native_bridge import avpsg_evaluate_lex_u5
+
+        trial_rules = [*current_rules, candidate]
+        trial_eps = eval_fn(trial_rules)
+        n_tasks = min(len(parent_episodes), len(trial_eps))
+
+        pass_diff = [
+            (1 if trial_eps[i].passed else 0) - (1 if parent_episodes[i].passed else 0)
+            for i in range(n_tasks)
+        ]
+
+        base_passed = {ep.task_id for ep in parent_episodes[:n_tasks] if ep.passed}
+        trial_passed = {ep.task_id for ep in trial_eps[:n_tasks] if ep.passed}
+        newly_failed = sorted(base_passed - trial_passed)
+        forgetting = round(len(newly_failed) / max(1, len(base_passed)), 4) if base_passed else 0.0
+
+        # Stage-A deterministic zero-forgetting pre-gate: predictable wrt Stage-B filtration,
+        # so Stage-A vetoes spend 0 Stage-B alpha and do NOT advance `u5_stage_b_rejections`!
+        if forgetting > 0.0 or any(dp < 0 for dp in pass_diff):
+            first_bad = next((i + 1 for i, dp in enumerate(pass_diff) if dp < 0), 1)
+            record = {
+                "candidate_rule": candidate.rule_id,
+                "decision": -1,
+                "accept_mode": "rejected",
+                "accepted": False,
+                "forgetting_rate": forgetting,
+                "stage_b_round_idx": len(self.u5_stage_b_rejections),
+                "delta_j_spent": 0.0,
+                "stop_index": first_bad,
+                "stop_reason": 3,
+                "log_wealth_cost": 0.0,
+                "mean_cost_delta": 0.0,
+                "newly_failed_tasks": newly_failed,
+            }
+            self.gate_log.append(record)
+            return record
+
+        parent_costs = [
+            float(parent_episodes[i].tokens_used or 0) + 100.0 * float(parent_episodes[i].steps_taken)
+            for i in range(n_tasks)
+        ]
+        trial_costs = [
+            float(trial_eps[i].tokens_used or 0) + 100.0 * float(trial_eps[i].steps_taken)
+            for i in range(n_tasks)
+        ]
+        scale = float(c_max) if (c_max is not None and c_max > 0) else max([1.0, *parent_costs])
+        cost_diff = [
+            max(-1.0, min(1.0, (trial_costs[i] - parent_costs[i]) / scale))
+            for i in range(n_tasks)
+        ]
+
+        stage_b_idx = len(self.u5_stage_b_rejections) + 1
+        verdict, delta_j = avpsg_evaluate_lex_u5(
+            pass_diff,
+            cost_diff,
+            perm=perm,
+            tau_cost=tau_cost,
+            alpha=alpha,
+            round_idx=stage_b_idx,
+            schedule_mode=schedule_mode,
+            horizon_T=horizon_T,
+            param=param,
+            rejected_prev=self.u5_stage_b_rejections,
+            lam_max=lam_max,
+        )
+
+        accepted = (verdict.decision in (1, 2)) and (forgetting == 0.0) and (len(trial_passed) > 0)
+        # Bretz monotone graphical recycling: record 1 ONLY when H_{0,j} is rejected (accepted == True);
+        # never reclaim wealth from an inspected unrejected Stage-B round!
+        self.u5_stage_b_rejections.append(1 if accepted else 0)
+
+        record = {
+            "candidate_rule": candidate.rule_id,
+            "decision": verdict.decision,
+            "accept_mode": (
+                "accuracy_gain" if verdict.decision == 1
+                else ("efficiency_gain" if verdict.decision == 2 else "rejected")
+            ),
+            "accepted": accepted,
+            "forgetting_rate": forgetting,
+            "stage_b_round_idx": stage_b_idx,
+            "delta_j_spent": delta_j,
+            "stop_index": verdict.stop_index,
+            "stop_reason": verdict.stop_reason,
             "log_wealth_cost": round(verdict.log_wealth_cost, 4),
             "mean_cost_delta": round(verdict.mean_cost_delta, 4),
             "newly_failed_tasks": newly_failed,

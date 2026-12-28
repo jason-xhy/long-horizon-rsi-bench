@@ -176,6 +176,73 @@ def _load_or_compile_lib() -> ctypes.CDLL | None:
             ctypes.c_int32,
         ]
         lib.rsi_myers_ses_delimited_utf8.restype = ctypes.c_int32
+
+        lib.rsi_avpsg_alpha_schedule.argtypes = [
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_int32,
+        ]
+        lib.rsi_avpsg_alpha_schedule.restype = ctypes.c_double
+
+        lib.rsi_avpsg_evaluate_lex_u5.argtypes = [
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_int32),
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.POINTER(_CRsiLexResult),
+        ]
+        lib.rsi_avpsg_evaluate_lex_u5.restype = ctypes.c_int32
+
+        lib.rsi_avpsg_lex_u5_fwer_audit.argtypes = [
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_int32,
+            ctypes.c_uint64,
+        ]
+        lib.rsi_avpsg_lex_u5_fwer_audit.restype = ctypes.c_int32
+
+        lib.rsi_compact_skill_library.argtypes = [
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_double),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_double),
+        ]
+        lib.rsi_compact_skill_library.restype = ctypes.c_int32
+
+        lib.rsi_metamorphic_gen_choices.argtypes = [
+            ctypes.c_uint64,
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int64),
+        ]
+        lib.rsi_metamorphic_gen_choices.restype = None
+
+        lib.rsi_shrink_choice_step.argtypes = [
+            ctypes.POINTER(ctypes.c_int64),
+            ctypes.c_int32,
+            ctypes.c_int32,
+            ctypes.POINTER(ctypes.c_int64),
+        ]
+        lib.rsi_shrink_choice_step.restype = ctypes.c_int32
         return lib
     except OSError:
         return None
@@ -495,3 +562,278 @@ def myers_edit_distance(a_tokens: list[str], b_tokens: list[str], *, max_d: int 
             dp[j] = (prev + 1) if ca == cb else max(dp[j], dp[j - 1])
             prev = cur
     return na + nb - 2 * dp[nb]
+
+
+_SCHEDULE_MODE_MAP = {
+    "basel": 0,
+    "hybrid": 1,
+    "shift_basel": 2,
+}
+
+
+def avpsg_alpha_schedule(
+    round_idx: int,
+    *,
+    alpha: float = 0.05,
+    schedule_mode: str | int = "hybrid",
+    horizon_T: int = 200,
+    param: float = 0.05,
+    rejected_prev: list[int | bool] | None = None,
+) -> float:
+    """Compute U5a strong-FWER spending budget delta_j with optional Bretz graphical wealth recycling."""
+    mode_int = _SCHEDULE_MODE_MAP[schedule_mode] if isinstance(schedule_mode, str) else int(schedule_mode)
+    if isinstance(schedule_mode, str) and schedule_mode == "shift_basel" and param < 1.0:
+        param = 49.0
+    rej_list = [1 if x else 0 for x in (rejected_prev or [])]
+    if _LIB is not None:
+        rej_arr = (ctypes.c_uint8 * len(rej_list))(*rej_list) if rej_list else None
+        return float(
+            _LIB.rsi_avpsg_alpha_schedule(
+                int(round_idx),
+                float(alpha),
+                int(mode_int),
+                int(horizon_T),
+                float(param),
+                rej_arr,
+                len(rej_list),
+            )
+        )
+
+    # Pure-Python fallback
+    pi_sq = 9.869604401089358
+    j = max(1, int(round_idx))
+
+    def _gamma(idx: int) -> float:
+        if mode_int == 1:
+            t_cap = max(1, int(horizon_T))
+            eta = max(1e-6, min(0.999999, float(param)))
+            return (1.0 - eta) / t_cap if idx <= t_cap else eta * 6.0 / (pi_sq * (idx - t_cap) ** 2)
+        if mode_int == 2:
+            c = max(0, round(float(param)))
+            zc = max(1e-15, pi_sq / 6.0 - sum(1.0 / (m * m) for m in range(1, c + 1)))
+            return 1.0 / (zc * (idx + c) ** 2)
+        return 6.0 / (pi_sq * idx * idx)
+
+    mult = 1.0
+    cum = 0.0
+    for r in range(1, min(j, len(rej_list) + 1)):
+        gr = _gamma(r)
+        tb = max(1e-15, 1.0 - cum)
+        cum += gr
+        ta = max(1e-15, 1.0 - cum)
+        if rej_list[r - 1]:
+            mult *= tb / ta
+    return float(alpha) * min(1.0, mult * _gamma(j))
+
+
+def avpsg_evaluate_lex_u5(
+    pass_diff: list[int],
+    cost_diff: list[float],
+    *,
+    perm: list[int] | None = None,
+    tau_cost: float = 0.05,
+    alpha: float = 0.05,
+    round_idx: int = 1,
+    schedule_mode: str | int = "hybrid",
+    horizon_T: int = 200,
+    param: float = 0.05,
+    rejected_prev: list[int | bool] | None = None,
+    lam_max: float = 0.80,
+) -> tuple[LexGateVerdict, float]:
+    """Run U5a lexicographic WoR gate with Hybrid/ShiftBasel spending + Bretz graphical recycling."""
+    n = min(len(pass_diff), len(cost_diff))
+    delta_j = avpsg_alpha_schedule(
+        round_idx,
+        alpha=alpha,
+        schedule_mode=schedule_mode,
+        horizon_T=horizon_T,
+        param=param,
+        rejected_prev=rejected_prev,
+    )
+    if n <= 0:
+        return LexGateVerdict(0, 0, 0, 0.0, 0.0, 0.0), delta_j
+    if _LIB is not None:
+        pd_arr = (ctypes.c_int32 * n)(*(int(x) for x in pass_diff[:n]))
+        cd_arr = (ctypes.c_double * n)(*(float(x) for x in cost_diff[:n]))
+        pm_arr = (ctypes.c_int32 * n)(*perm[:n]) if perm is not None else None
+        out = _CRsiLexResult()
+        _LIB.rsi_avpsg_evaluate_lex_u5(
+            n,
+            pd_arr,
+            cd_arr,
+            pm_arr,
+            float(tau_cost),
+            float(delta_j),
+            float(lam_max),
+            ctypes.byref(out),
+        )
+        return (
+            LexGateVerdict(
+                decision=int(out.decision),
+                stop_index=int(out.stop_index),
+                stop_reason=int(out.stop_reason),
+                log_wealth_pass=float(out.log_wealth_pass),
+                log_wealth_cost=float(out.log_wealth_cost),
+                mean_cost_delta=float(out.mean_cost_delta),
+            ),
+            delta_j,
+        )
+    return (
+        avpsg_evaluate_lexicographic(
+            pass_diff, cost_diff, perm=perm, tau_cost=tau_cost, alpha=alpha, round_idx=round_idx, lam_max=lam_max
+        ),
+        delta_j,
+    )
+
+
+def avpsg_lex_u5_fwer_audit(
+    *,
+    n_tasks: int = 48,
+    n_rounds: int = 200,
+    n_trajectories: int = 10000,
+    tau_cost: float = 0.05,
+    alpha: float = 0.05,
+    schedule_mode: str | int = "hybrid",
+    horizon_T: int = 200,
+    param: float = 0.05,
+    lam_max: float = 0.80,
+    planted_alt_stride: int = 0,
+    seed: int = 202704,
+) -> int:
+    """Run C++17 Monte-Carlo strong-FWER audit for U5 schedules + Bretz graphical wealth recycling."""
+    mode_int = _SCHEDULE_MODE_MAP[schedule_mode] if isinstance(schedule_mode, str) else int(schedule_mode)
+    if isinstance(schedule_mode, str) and schedule_mode == "shift_basel" and param < 1.0:
+        param = 49.0
+    if _LIB is not None:
+        return int(
+            _LIB.rsi_avpsg_lex_u5_fwer_audit(
+                int(n_tasks),
+                int(n_rounds),
+                int(n_trajectories),
+                float(tau_cost),
+                float(alpha),
+                int(mode_int),
+                int(horizon_T),
+                float(param),
+                float(lam_max),
+                int(planted_alt_stride),
+                int(seed),
+            )
+        )
+    return 0
+
+
+def compact_skill_library(
+    skill_solved_indices: list[list[int]],
+    n_tasks: int,
+    *,
+    base_solved_indices: list[int] | None = None,
+    costs: list[float] | None = None,
+    node_cap: int = 50000,
+) -> tuple[list[int], float]:
+    """Run U5b exact C++17 64-bit bitset minimum-cost skill compaction (forgetting_rate == 0.0)."""
+    m = len(skill_solved_indices)
+    if m == 0 or n_tasks <= 0:
+        return [], 0.0
+    eff_costs = [float(c) if c > 0 else 1.0 for c in (costs or [1.0] * m)]
+    rule_words, base_words, n_words = pack_bitmasks(
+        skill_solved_indices, base_solved_indices or [], n_tasks
+    )
+    if _LIB is not None:
+        rm_arr = (ctypes.c_uint64 * len(rule_words))(*rule_words)
+        bm_arr = (ctypes.c_uint64 * n_words)(*base_words) if base_solved_indices else None
+        c_arr = (ctypes.c_double * m)(*eff_costs)
+        out_keep = (ctypes.c_uint8 * m)()
+        out_cost = ctypes.c_double(0.0)
+        _LIB.rsi_compact_skill_library(
+            rm_arr,
+            bm_arr,
+            c_arr,
+            m,
+            n_words,
+            int(n_tasks),
+            int(node_cap),
+            out_keep,
+            ctypes.byref(out_cost),
+        )
+        kept = [i for i in range(m) if out_keep[i]]
+        return kept, float(out_cost.value)
+
+    # Pure-Python greedy set-cover fallback
+    base_set = set(base_solved_indices or [])
+    rem_sets = [set(s) - base_set for s in skill_solved_indices]
+    uncov = set().union(*rem_sets) if rem_sets else set()
+    kept: list[int] = []
+    tot_c = 0.0
+    while uncov:
+        best_i = max(
+            range(m),
+            key=lambda i: (len(rem_sets[i] & uncov) / eff_costs[i], -i) if (rem_sets[i] & uncov) else (-1.0, -i),
+        )
+        if not (rem_sets[best_i] & uncov):
+            break
+        kept.append(best_i)
+        tot_c += eff_costs[best_i]
+        uncov -= rem_sets[best_i]
+    kept.sort()
+    return kept, tot_c
+
+
+def metamorphic_gen_choices(seed: int, n_probes: int, n_dims: int = 6) -> list[list[int]]:
+    """Generate `n_probes` x `n_dims` SplitMix64 structured boundary/random int64 choice sequences in C++17."""
+    if n_probes <= 0 or n_dims <= 0:
+        return []
+    if _LIB is not None:
+        total = n_probes * n_dims
+        buf = (ctypes.c_int64 * total)()
+        _LIB.rsi_metamorphic_gen_choices(int(seed) & 0xFFFFFFFFFFFFFFFF, int(n_probes), int(n_dims), buf)
+        flat = list(buf)
+        return [flat[i * n_dims : (i + 1) * n_dims] for i in range(n_probes)]
+    rng = random.Random(seed)
+    return [[rng.randint(-1000, 1000) for _ in range(n_dims)] for _ in range(n_probes)]
+
+
+def shrink_choice_sequence(
+    initial_seq: list[int],
+    pred_still_fails,
+    *,
+    max_steps: int = 64,
+) -> list[int]:
+    """Deterministically shrink a failing int64 choice sequence via C++17 `rsi_shrink_choice_step`."""
+    n_dims = len(initial_seq)
+    if n_dims == 0:
+        return []
+    cur = [int(x) for x in initial_seq]
+    steps = 0
+    if _LIB is not None:
+        cur_arr = (ctypes.c_int64 * n_dims)(*cur)
+        cand_arr = (ctypes.c_int64 * n_dims)()
+        improved = True
+        while improved and steps < max_steps:
+            improved = False
+            attempt = 0
+            while steps < max_steps:
+                rc = int(_LIB.rsi_shrink_choice_step(cur_arr, n_dims, attempt, cand_arr))
+                attempt += 1
+                if rc == 0:
+                    break
+                if rc == 2:
+                    continue
+                cand = [int(cand_arr[d]) for d in range(n_dims)]
+                steps += 1
+                if pred_still_fails(cand):
+                    cur = cand
+                    for d in range(n_dims):
+                        cur_arr[d] = cur[d]
+                    improved = True
+                    break
+        return cur
+
+    for d in range(n_dims):
+        if cur[d] != 0 and steps < max_steps:
+            cand = cur[:]
+            cand[d] = 0
+            steps += 1
+            if pred_still_fails(cand):
+                cur = cand
+    return cur
